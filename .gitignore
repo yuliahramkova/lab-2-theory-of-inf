@@ -1,0 +1,7 @@
+spark/jars/
+spark/conf/spark-defaults.conf
+catalog/scd.properties
+create-warehouse-scd.json
+__pycache__/
+*.log
+.env

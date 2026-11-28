@@ -1,0 +1,90 @@
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://host.docker.internal:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  silo:
+    image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9002:9001"
+    volumes:
+      - silo-data:/data
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:latest-main
+    command: ["serve"]
+    environment:
+      LAKEKEEPER__PG_ENCRYPTION_KEY: "local-development-only-change-this"
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:postgres@postgres:5432/postgres
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:postgres@postgres:5432/postgres
+    depends_on:
+      - postgres
+    ports:
+      - "8181:8181"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  trino:
+    image: trinodb/trino:476
+    depends_on:
+      - lakekeeper
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./catalog/scd.properties:/etc/trino/catalog/scd.properties:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  spark:
+    image: apache/spark:3.5.3
+    user: root
+    command: ["/opt/spark/bin/spark-submit", "/opt/spark/events.py"]
+    depends_on:
+      - kafka
+      - lakekeeper
+      - silo
+    volumes:
+      - ./spark/events.py:/opt/spark/events.py:ro
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./spark/jars:/opt/spark/extra-jars:ro
+      - spark-checkpoints:/opt/spark/checkpoint
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  kafka-data:
+  postgres-data:
+  silo-data:
+  spark-checkpoints:
